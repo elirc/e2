@@ -1,0 +1,15 @@
+{
+  "contentTypes": [
+    {
+      "uid": "api::article.article",
+      "apiId": "article",
+      "displayName": "Article",
+      "kind": "collectionType",
+      "fields": [
+        { "name": "title", "type": "text" },
+        { "name": "slug", "type": "text" },
+        { "name": "body", "type": "richText" }
+      ]
+    }
+  ]
+}

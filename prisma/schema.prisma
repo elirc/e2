@@ -1,0 +1,269 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("CMS_DATABASE_URL")
+}
+
+model User {
+  id              String     @id @default(cuid())
+  email           String     @unique
+  displayName     String
+  passwordHash    String
+  status          String     @default("active")
+  roleId          String
+  invitedById     String?
+  resetToken      String?
+  resetExpiresAt  DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  role            Role       @relation(fields: [roleId], references: [id])
+  sessions        Session[]
+  apiTokens       ApiToken[]
+  auditLogs       AuditLog[]
+}
+
+model Role {
+  id              String           @id @default(cuid())
+  key             String           @unique
+  name            String
+  description     String?
+  isSystem        Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  users           User[]
+  permissions     RolePermission[]
+}
+
+model Permission {
+  id              String           @id @default(cuid())
+  domain          String
+  action          String
+  description     String?
+  createdAt       DateTime         @default(now())
+  roleLinks       RolePermission[]
+
+  @@unique([domain, action])
+}
+
+model RolePermission {
+  id              String       @id @default(cuid())
+  roleId          String
+  permissionId    String
+  role            Role         @relation(fields: [roleId], references: [id])
+  permission      Permission   @relation(fields: [permissionId], references: [id])
+
+  @@unique([roleId, permissionId])
+}
+
+model ContentType {
+  id              String             @id @default(cuid())
+  uid             String             @unique
+  apiId           String             @unique
+  displayName     String
+  kind            String
+  draftAndPublish Boolean            @default(true)
+  localized       Boolean            @default(false)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  fields          ContentTypeField[]
+  entries         Entry[]
+}
+
+model ContentTypeField {
+  id              String       @id @default(cuid())
+  contentTypeId   String
+  name            String
+  displayName     String
+  type            String
+  required        Boolean      @default(false)
+  unique          Boolean      @default(false)
+  defaultValue    Json?
+  enumValues      Json?
+  settings        Json?
+  position        Int          @default(0)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  contentType     ContentType  @relation(fields: [contentTypeId], references: [id])
+
+  @@unique([contentTypeId, name])
+}
+
+model Component {
+  id              String           @id @default(cuid())
+  uid             String           @unique
+  displayName     String
+  fields          ComponentField[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+}
+
+model ComponentField {
+  id              String     @id @default(cuid())
+  componentId     String
+  name            String
+  displayName     String
+  type            String
+  required        Boolean    @default(false)
+  settings        Json?
+  position        Int        @default(0)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  component       Component  @relation(fields: [componentId], references: [id])
+}
+
+model Entry {
+  id              String           @id @default(cuid())
+  contentTypeId   String
+  locale          String?
+  status          String           @default("draft")
+  version         Int              @default(1)
+  values          Json
+  createdById     String?
+  updatedById     String?
+  publishedAt     DateTime?
+  archivedAt      DateTime?
+  deletedAt       DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  contentType     ContentType      @relation(fields: [contentTypeId], references: [id])
+  revisions       EntryRevision[]
+}
+
+model EntryRevision {
+  id              String    @id @default(cuid())
+  entryId         String
+  actorId         String?
+  version         Int
+  changeSummary   String
+  snapshot        Json
+  createdAt       DateTime  @default(now())
+  entry           Entry     @relation(fields: [entryId], references: [id])
+}
+
+model MediaAsset {
+  id              String    @id @default(cuid())
+  fileName        String
+  originalName    String
+  mimeType        String
+  format          String?
+  sizeBytes       Int
+  width           Int?
+  height          Int?
+  altText         String?
+  caption         String?
+  folder          String?
+  tags            Json?
+  url             String
+  isPrivate       Boolean   @default(false)
+  variants        Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+model Locale {
+  id              String    @id @default(cuid())
+  code            String    @unique
+  displayName     String
+  isDefault       Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+}
+
+model ApiToken {
+  id              String    @id @default(cuid())
+  name            String
+  label           String
+  hashedSecret    String
+  scopes          Json
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  createdBy       User?     @relation(fields: [createdById], references: [id])
+}
+
+model Webhook {
+  id              String             @id @default(cuid())
+  name            String
+  url             String
+  events          Json
+  isActive        Boolean            @default(true)
+  secret          String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  deliveries      WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id              String    @id @default(cuid())
+  webhookId       String
+  event           String
+  status          String
+  attemptCount    Int       @default(0)
+  nextAttemptAt   DateTime?
+  responseCode    Int?
+  responseBody    String?
+  payload         Json
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  webhook         Webhook   @relation(fields: [webhookId], references: [id])
+}
+
+model AuditLog {
+  id              String    @id @default(cuid())
+  actorId         String?
+  action          String
+  entityType      String
+  entityId        String
+  metadata        Json?
+  requestId       String?
+  createdAt       DateTime  @default(now())
+  actor           User?     @relation(fields: [actorId], references: [id])
+}
+
+model Setting {
+  id              String    @id @default(cuid())
+  key             String    @unique
+  value           Json
+  updatedAt       DateTime  @updatedAt
+}
+
+model Plugin {
+  id              String    @id @default(cuid())
+  name            String    @unique
+  displayName     String
+  version         String
+  enabled         Boolean   @default(true)
+  status          String    @default("ready")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+model PluginSetting {
+  id              String    @id @default(cuid())
+  pluginId        String
+  key             String
+  value           Json
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([pluginId, key])
+}
+
+model Session {
+  id              String    @id @default(cuid())
+  userId          String
+  hashedToken     String
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
+  user            User      @relation(fields: [userId], references: [id])
+}
+
+model MigrationRecord {
+  id              String    @id @default(cuid())
+  name            String    @unique
+  checksum        String
+  appliedAt       DateTime  @default(now())
+}
