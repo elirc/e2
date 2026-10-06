@@ -26,7 +26,9 @@ Checkpoint:
 Read:
 - `src/lib/cms/security.ts`
 - `src/lib/server/cms-api.ts`
+- `src/lib/config/env.ts` (only `demoRoleAuthEnabled`, line 16, matters at runtime)
 - `src/app/api/admin/auth/local/route.ts`
+- `src/app/api/admin/auth/register/route.ts` and `forgot-password/route.ts`. These are the anonymous routes, so compare them with the guarded ones.
 
 Why this stage comes second:
 - Before tracing business flows, you need to know who is allowed to do what and how the app identifies callers.
@@ -34,7 +36,7 @@ Why this stage comes second:
 What to learn:
 - How passwords and opaque tokens are handled.
 - How route handlers distinguish user sessions from API tokens.
-- Where permission checks are supposed to happen.
+- Where permission checks happen, and which routes skip them.
 
 Checkpoint:
 - After this stage, you should understand how a request becomes an "actor" and where authorization decisions live.
@@ -43,6 +45,7 @@ Checkpoint:
 Read:
 - `src/lib/cms/demo-data.ts`
 - `src/lib/cms/query.ts`
+- `src/lib/cms/entry-validation.ts`
 - `src/lib/cms/store.ts`
 
 Why this stage comes third:
@@ -52,6 +55,7 @@ Why this stage comes third:
 What to learn:
 - How content types and entries are seeded.
 - How list filtering / sorting / projection work.
+- How `validateEntryValues` separates an omitted field (gets its default) from an explicit `null` (clears it).
 - How write paths also create revisions, audit logs, and webhook deliveries.
 - Which responsibilities are mixed together today.
 
@@ -112,6 +116,9 @@ Checkpoint:
 ### Trace one dynamic-schema behavior
 - Start with `contracts.ts` and a field definition such as `relation`, `json`, or `richText`.
 - Follow how `query.ts` and `entry-form-preview.tsx` react to that field metadata.
+
+### Trace one contract into the test file
+- `tests/cms-boundaries.test.ts` shows each contract above as an assertion. Running it needs `npm ci`.
 
 ## Reading habits that will help
 - Keep a scratchpad of invariants.

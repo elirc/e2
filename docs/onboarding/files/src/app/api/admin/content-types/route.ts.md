@@ -1,17 +1,19 @@
-# What This File Is For
+# `src/app/api/admin/content-types/route.ts`
+
+## What This File Is For
 This file implements the collection-level admin API for content types. It is an API entry point for schema management.
 
-# Why This File Matters
+## Why This File Matters
 The CMS is fundamentally about user-defined content models, so this route is architecturally important. It also shows the standard "authorize, validate, delegate" pattern in a core admin workflow.
 
-# Key Exports / Main Units
+## Key Exports / Main Units
 - `GET`
   Returns all registered content types.
 - `POST`
   Creates a new content type definition.
 
-# How It Works
-For both methods, the route first calls `requirePermission`.
+## How It Works
+For both methods, the route first calls `requirePermission` (`route.ts:7`, `16`). Remember that a `write`-scope API token satisfies `contentTypes:create`, because token checks only look at the verb (`src/lib/server/cms-api.ts:86-97`).
 
 `GET`:
 - requires `contentTypes:read`
@@ -26,7 +28,7 @@ For both methods, the route first calls `requirePermission`.
 
 The route trusts the domain layer for deeper meaning, but it still performs basic shape validation at the HTTP boundary.
 
-# How It Connects To Other Files
+## How It Connects To Other Files
 - `cms-api.ts`
   Handles permission enforcement and JSON helpers.
 - `store.ts`
@@ -36,7 +38,7 @@ The route trusts the domain layer for deeper meaning, but it still performs basi
 - Public content routes and admin UI
   Eventually depend on these content types existing and being well-formed.
 
-# Important Design Choices
+## Important Design Choices
 - Permission checks are explicit per method
   This makes route behavior readable.
 - Only basic request-shape validation happens here
@@ -44,12 +46,14 @@ The route trusts the domain layer for deeper meaning, but it still performs basi
 - The route returns the newly created content type directly
   That is a practical admin API pattern.
 
-# Things A Junior Dev Should Notice
-- `fields` are accepted as an array but not deeply validated here. That is a deliberate boundary decision, but it also means deeper validation must exist elsewhere.
+## Things A Junior Dev Should Notice
+- `fields` only has to be an array (`route.ts:22`). Nothing downstream validates it either: `createContentType` (`store.ts:148-169`) spreads the input straight into the record. Field names, types and `pattern` strings are first exercised when an entry is validated. A bad regex `pattern` makes every value for that field fail (`entry-validation.ts:46-48`).
+- `createContentType` does not check that `uid` or `apiId` is unique. It `unshift`s the new type, and `getContentType` returns the first match (`store.ts:104-107`). A second type with an existing `uid` therefore shadows the original, and the old entries are validated against the new definition from then on.
+- The sibling `src/app/api/admin/content-types/[uid]/route.ts` passes the raw PATCH body to `updateContentType`, which `Object.assign`s it (`store.ts:178`). That includes `uid` and `id`.
 - Creating a content type changes how future content requests and UI forms behave. This is not "just another admin resource."
 - A bad content-type definition can create cross-cutting bugs because so much behavior is metadata-driven.
 
-# Code Review Lens
+## Code Review Lens
 Focus on:
 - whether the permission is right for each method
 - whether request validation is strong enough for a schema-defining endpoint
@@ -59,25 +63,3 @@ Watch for:
 - adding new field metadata without updating domain validation
 - accepting malformed field definitions that the UI or query layer cannot handle
 - routes becoming responsible for business validation that should be shared elsewhere
-
-# Common Change Scenarios
-- Add more field-level validation
-  Inspect `contracts.ts`, `store.ts`, and dynamic form rendering.
-- Add bulk import/export of content models
-  Inspect the CLI and any persistence assumptions.
-- Add support for components or dynamic zones at create time
-  Inspect Prisma schema alignment and UI rendering contracts.
-
-# Suggested Exercises
-- Trace how a newly created content type could affect a future `/api/:uid` request.
-- Identify which validations should stay here and which should move deeper.
-- Propose one invalid content-type payload that this route currently might allow.
-- Explain why schema-management routes deserve stricter review than simple CRUD endpoints.
-
-# Observed Facts vs Inference
-Observed facts:
-- This route lists and creates content types.
-- It enforces explicit permissions and basic body-shape checks.
-
-Inference / likely intent:
-- The author wants content-type management to look like a first-class admin API, not a hidden internal mechanism.

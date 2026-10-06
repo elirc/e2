@@ -1,220 +1,95 @@
 # Review Checklists
 
-This checklist is tailored to the patterns in this repo, but it should still be useful in similar full-stack TypeScript apps with route handlers, domain services, and metadata-driven UI.
+Each section lists what to look for in a change, then **In this repo** items: places where the current code already gets that point wrong or only partly right, with file:line evidence. Use the second list to calibrate. If a change touches one of those spots, the review should say whether it improves or worsens it.
 
 ## Business logic / services
 What to look for:
-- Does the change preserve core invariants around entries, content types, permissions, revisions, audit logs, and webhooks?
-- Is logic being added in the right layer, or is route/UI code starting to absorb domain rules?
-- Are reads and writes still shaped consistently?
+- Does every entry write validate a candidate *before* mutating (`validateEntryValues`, `src/lib/cms/entry-validation.ts:19-70`)?
+- Does every successful write also produce its revision (`pushRevision`) and audit record (`recordAudit`)?
+- Are lifecycle rules enforced in the store, not only in a route?
 
-Common failure modes:
-- Updating entry data without creating a revision.
-- Changing lifecycle state without updating timestamps.
-- Adding a new field type without teaching validation and rendering layers how to handle it.
-- Scattering domain rules across route handlers instead of centralizing them.
-
-Good questions to ask:
-- What must always happen when this operation succeeds?
-- What secondary records or side effects should accompany this write?
-- If this logic moves later to a real database, does the current shape still make sense?
-
-Subtle bugs a junior dev might miss:
-- Replacing rather than merging entry values.
-- Forgetting locale-specific behavior.
-- Returning success even though the content type lookup failed earlier in the flow.
+In this repo:
+- `archiveEntry` (`src/lib/cms/store.ts:408-422`) and `deleteEntry` (`393-406`) write an audit record but no revision, and they do not bump `version`. History cannot show who archived an entry or what it looked like at that point.
+- `deleteEntry` has no state guard, so deleting an already-deleted entry moves `deletedAt` forward.
+- `restoreRevision` (`424-441`) is exported but unused. It also lacks the archived/deleted guard that `updateEntry` has (`329`), and it skips validation against the current schema.
+- `deleteContentType` (`183-190`) leaves that type's entries orphaned in `store.entries`.
 
 ## API routes / controllers
 What to look for:
-- Does the route authorize before mutating?
-- Does it validate request shape before calling the domain layer?
-- Is the route thin, or is it quietly becoming a second business-logic layer?
+- Is `requirePermission` called before the body is read or anything is mutated?
+- Is the body shape checked at the route, and are errors mapped consistently (400 validation, 401 anonymous, 403 forbidden, 404 missing)?
+- Does any route copy a request field into a role, a file path, or an `Object.assign`?
 
-Common failure modes:
-- Missing auth checks on one method but not another.
-- Inconsistent status codes between similar routes.
-- Leaking internal error shape directly to clients.
-
-Good questions to ask:
-- What actor types can reach this route?
-- Should this route behave differently for session users versus API tokens?
-- Is there any branch that skips validation or permission checks?
-
-Subtle bugs a junior dev might miss:
-- A route allows `GET` publicly but accidentally exposes draft content.
-- A token with `write` scope can do more than intended because action mapping is too broad.
-- A route trusts `body.role` or `body.uid` more than it should.
-
-## Database schema and persistence logic
-What to look for:
-- Does the persistence model preserve the domain concepts cleanly?
-- Are uniqueness, relations, and lifecycle timestamps modeled where they need to be?
-- If a field is metadata-driven in memory, can the database represent it without ambiguity?
-
-Common failure modes:
-- Losing revision history fidelity when mapping to a database.
-- Modeling content entry values in a way that makes validation or querying brittle.
-- Forgetting indexes / uniqueness around API IDs, emails, or role-permission joins.
-
-Good questions to ask:
-- What invariants must the database enforce instead of just the application?
-- Which write operations should become transactional later?
-- Will this schema support both admin UI needs and API query needs?
-
-Subtle bugs a junior dev might miss:
-- Renaming a model or field without updating all relations.
-- Creating a schema that can store data but not reconstruct lifecycle or audit meaning.
-- Using nullable fields where "missing" and "intentionally unset" mean different things.
-
-## Frontend state and UI behavior
-What to look for:
-- Is the UI rendering based on stable domain data, or on ad hoc assumptions?
-- Does the component reflect content-type metadata correctly?
-- Are states like missing data, draft status, and revision history rendered safely?
-
-Common failure modes:
-- UI silently breaks when a new field type appears.
-- A page assumes a field like `title` exists for every content type.
-- Components overfit to seeded data rather than the contract.
-
-Good questions to ask:
-- If the content type changes, will this UI still behave correctly?
-- Is this component really generic, or only generic for current examples?
-- Are we showing placeholder actions that might mislead users into thinking behavior is wired?
-
-Subtle bugs a junior dev might miss:
-- JSON fields rendered as `[object Object]`.
-- Boolean fields treated like strings.
-- Revision or status labels displaying stale data because the page read and the write path drifted apart.
-
-## Async code / concurrency / race conditions
-What to look for:
-- Does the code assume writes happen one at a time?
-- Are side effects ordered intentionally?
-- Could one failure leave state half-updated?
-
-Common failure modes:
-- Entry created but webhook enqueue skipped.
-- Entry updated and audit logged, but revision creation omitted if an exception is thrown later.
-- In-memory assumptions hiding race conditions that a database-backed version will expose.
-
-Good questions to ask:
-- If two requests hit the same entry at once, what happens to `version`?
-- Which operations should eventually share a transaction boundary?
-- What should happen if a webhook delivery fails after the core write succeeds?
-
-Subtle bugs a junior dev might miss:
-- "Last write wins" happening accidentally instead of by design.
-- Incrementing version after recording a revision and producing inconsistent history.
-- Retrying side effects in a way that duplicates business actions.
+In this repo:
+- `POST /api/admin/auth/register` (`src/app/api/admin/auth/register/route.ts:6-18`) is anonymous and passes `body.role` through unchanged. Anyone can create an `admin` account.
+- `PATCH /api/admin/content-types/[uid]` hands the raw body to `updateContentType`, which `Object.assign`s it (`store.ts:178`). That lets a request rewrite `uid` and `id`.
+- `PUT /api/[uid]/[id]` with an unrecognized `?action=` silently performs a value update (`src/app/api/[uid]/[id]/route.ts:70`).
+- An unknown content type is 404 on `GET /api/[uid]` but 400 on `POST /api/[uid]`, because `createEntry` returns it as an `{ error }`.
 
 ## Auth / permissions / security-sensitive paths
 What to look for:
-- Is actor resolution correct and explicit?
-- Are cookie sessions and API tokens handled differently when needed?
-- Are secrets stored / returned safely?
+- Is the token-scope mapping specific enough for the action?
+- Are reset tokens, session tokens and secrets hashed at rest, single-use and time-limited?
+- Does any response or page reveal a secret?
 
-Common failure modes:
-- Returning too much user or token detail in auth responses.
-- Treating any bearer token as equivalent to a user session.
-- Adding a new route without matching permission enforcement.
+In this repo:
+- Token scopes are checked by verb only (`src/lib/server/cms-api.ts:86-97`). A `write` token therefore passes `contentTypes:delete`, which only the admin role holds.
+- `POST /api/admin/auth/forgot-password` returns the reset token in its JSON body as `previewToken` (`store.ts:495`). Combined with `reset-password`, that is an anonymous takeover of any account whose email is known.
+- `resetPassword` never checks `resetExpiresAt` (`store.ts:498-509`). The reset token is also stored in plaintext (`492`).
+- Pages under `src/app/admin` have no session check. `src/app/admin/layout.tsx` just returns `children`, and the content pages show drafts and deleted entries straight from the store.
+- The admin password is printed on `/` and `/setup` (`src/app/page.tsx:35-36`).
+- Webhook "signatures" are the raw shared secret in a header (`store.ts:217`).
+- `verifyPassword` compares with `===` (`src/lib/cms/security.ts:19`).
 
-Good questions to ask:
-- Which permission is actually required here, and why?
-- Could a service token perform an admin-only action by mistake?
-- Are we exposing plaintext secrets after creation when we should only show them once?
+Done correctly here, as a model to copy:
+- API tokens and sessions are stored only as SHA-256 hashes, and the plaintext is shown once (`store.ts:449-458`, `517-534`).
+- The `x-demo-role` shortcut is opt-in and production-disabled (`src/lib/config/env.ts:16`).
+- Preview visibility uses the same rule in the list and item routes, and returns 404 rather than 403 for hidden drafts.
 
-Subtle bugs a junior dev might miss:
-- Comparing unhashed tokens to stored hashes incorrectly.
-- Forgetting expiry checks.
-- Assuming "authenticated" implies "authorized."
-
-## Realtime or event-driven code
-Observed from code:
-- There is no realtime transport yet.
-- There is event-driven behavior via webhook triggering and delivery retries.
-
+## Async code / side effects
 What to look for:
-- Are events emitted for the right lifecycle transitions?
-- Are failure states visible and recoverable?
-- Is event payload shape stable enough for consumers?
+- What happens to the core write if a side effect fails or hangs?
+- Are side effects awaited inside the request when they could be queued?
 
-Common failure modes:
-- Emitting a webhook on create but not update.
-- Changing payload shape without updating consumers.
-- Forgetting to record delivery attempts and next retry time.
+In this repo:
+- `triggerWebhook` awaits each delivery sequentially inside the request (`store.ts:239-258`). The response waits on every subscriber's HTTP latency, and `fetch` has no timeout.
+- A failed delivery gets a `nextAttemptAt`, but nothing ever reads that field to retry (`store.ts:235`).
+- Webhook URLs are not restricted, so the server will POST to any host, including internal addresses (`createWebhook`, `562-576`). That is a server-side request forgery (SSRF) risk.
+- Media uploads join the client file name into a disk path without sanitizing it (`store.ts:616-619`). A name containing `../` escapes `public/uploads`. There is also no size or MIME limit.
 
-Good questions to ask:
-- Which state changes deserve an event?
-- Is failure isolated from the primary write?
-- What does a downstream system need to identify the entity safely?
-
-Subtle bugs a junior dev might miss:
-- Triggering on draft save when only publish should notify.
-- Retrying forever with no terminal visibility.
-- Sending inconsistent locale or status data in the payload.
-
-## Error handling and observability
+## Database schema and persistence logic
 What to look for:
-- Does the code return meaningful HTTP errors?
-- Are invalid states visible to developers through audit records, delivery records, or explicit messages?
-- Does the failure path preserve enough context to debug?
+- Does a change assume the Prisma schema is live? It is not. Nothing imports a Prisma client.
+- Which invariants would need a DB constraint once persistence exists?
 
-Common failure modes:
-- Catching errors and returning vague success-ish responses.
-- Not distinguishing bad input from missing records.
-- Missing audit events for sensitive actions.
+In this repo:
+- `uid` and `apiId` uniqueness exist only in the schema. At runtime, `createContentType` accepts duplicates, and the newest one shadows the old (`store.ts:104-107`, `162`).
+- `version` increments are not compare-and-set. Once writes are async against a database, two concurrent updates to the same entry would both read version N.
 
-Good questions to ask:
-- If this fails in production, how would we know why?
-- What information should be preserved for operators but not exposed to clients?
-- Does the error path keep the system state coherent?
-
-Subtle bugs a junior dev might miss:
-- Swallowing JSON parse or form-data errors and continuing.
-- Returning 200 with `{ error: ... }`.
-- Forgetting to update timestamps or metadata when failure branches still mutate state.
-
-## Types, contracts, and validation
+## Frontend / UI
 What to look for:
-- Are types capturing real invariants or just making TypeScript happy?
-- Are runtime validation and TypeScript types aligned?
-- If a new field type or action is added, were all relevant unions updated?
+- Does a component assume a field (such as `title`) exists for every content type?
+- Is a placeholder action presented as if it works?
 
-Common failure modes:
-- Type definitions updated, but query/render/validation logic not updated.
-- Overly broad `Record<string, unknown>` use hiding assumptions.
-- Route-level validation that is weaker than the domain contract.
+In this repo:
+- `EntryFormPreview` falls back to a read-only `<input>` for any field type it does not special-case (`src/components/content/entry-form-preview.tsx:43-54`). Its action buttons are not wired.
 
-Good questions to ask:
-- What invalid input can still reach this code?
-- Which types are source-of-truth types versus convenience types?
-- Is this union exhaustive enough to fail loudly when new cases appear?
-
-Subtle bugs a junior dev might miss:
-- A new permission string compiles but is never granted anywhere.
-- A field is marked optional in TypeScript but required in runtime logic.
-- A union branch becomes unreachable but still looks supported.
-
-## Tests and missing test coverage
-Observed from code:
-- There is not a meaningful automated test suite yet.
-
+## Types, contracts, validation
 What to look for:
-- Whether changes affect business rules that should be test-first candidates.
-- Whether route behavior depends on combinations of actor type, permission, and lifecycle state.
+- Is a TypeScript `Omit`/`Pick` being relied on as if it were runtime validation?
+- Does a new permission string get both a grant (in `rbac.ts`) and a check (in a route)?
 
-Common failure modes:
-- Only testing happy paths.
-- Not testing permission failures.
-- Not testing side effects such as revisions or webhook records.
+In this repo:
+- `updateContentType`'s parameter type omits `uid`, but the route passes `any` JSON, so the omission enforces nothing.
+- Editors are granted `webhooks:read` (`src/lib/cms/rbac.ts:36`), but no route checks it.
 
-Good questions to ask:
-- What is the smallest high-value test for this change?
-- Which edge case would be most embarrassing to break here?
-- Does this behavior depend on seeded data in a way a test should make explicit?
+## Tests and coverage
+What exists: `tests/cms-boundaries.test.ts`, 34 Vitest cases. They call the real route handlers with `NextRequest`, stub `fetch`, and restore a deep-cloned store before each test (`20-24`). They cover preview visibility, validate-before-mutate, and query paging and sorting.
 
-Subtle bugs a junior dev might miss:
-- Publish works, but unpublish or archive does not.
-- Reset-token flow works for valid tokens but not expired or missing ones.
-- Entry filtering works for strings but fails for booleans or JSON fields.
+What is missing (each item is a known weakness above):
+- auth routes (register, forgot-password, reset-password)
+- token scope versus content-type routes
+- the media upload path
+- webhook failure and timeout behavior
+- the unauthenticated admin pages
+- `deleteEntry` and `archiveEntry` history

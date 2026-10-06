@@ -8,7 +8,7 @@ The tests import actual route handlers, construct NextRequest objects, await pro
 
 Limits remain explicit. Authentication scaffolding includes demo accounts and reset previews and is suitable for local learning. x-demo-role is disabled unless explicitly enabled outside production; this does not redesign every administration endpoint. Store getters used by trusted server modules still expose mutable objects. Webhook signing still uses the existing header convention and delivery state is not durable; no HMAC or exactly-once claim is made. No deployment, live provider or browser end-to-end run is included in these regression results.
 
-Original snapshots and the delivery manifest identify what changed. The report records failures as well as the passing final checks. Future edits should rerun the relevant contract tests and refresh the evidence rather than retaining this completion claim unchanged.
+The original snapshots in `snapshots/` identify what changed. The report records failures as well as the passing final checks. Future edits should rerun the relevant contract tests and refresh the evidence rather than retaining this completion claim unchanged.
 
 
 ## Course navigation
@@ -21,9 +21,13 @@ Original snapshots and the delivery manifest identify what changed. The report r
 
 | Command | Result | Evidence |
 | --- | --- | --- |
-| `npm.cmd test` | Passed | [Record](evidence/resume14-tests-02.json) / [Log](evidence/resume14-tests-02.log) |
-| `npm.cmd exec tsc -- --noEmit` | Passed | [Record](evidence/resume14-types-01.json) / [Log](evidence/resume14-types-01.log) |
-| `npm.cmd run lint` | Passed | [Record](evidence/resume14-lint-01.json) / [Log](evidence/resume14-lint-01.log) |
-| `npm.cmd run build` | Passed | [Record](evidence/resume14-build-01.json) / [Log](evidence/resume14-build-01.log) |
+| `npm.cmd test` | Passed | [Record](evidence/resume14-tests-02.json) |
+| `npm.cmd exec tsc -- --noEmit` | Passed | [Record](evidence/resume14-types-01.json) |
+| `npm.cmd run lint` | Passed | [Record](evidence/resume14-lint-01.json) |
+| `npm.cmd run build` | Passed | [Record](evidence/resume14-build-01.json) |
+
+Each JSON record names a `.log` file, but the log files were never committed to this repository; only the four JSON records are. The `cwd` field in the records is the machine path where the commands originally ran, not a path in this repo.
 
 The Next build emitted a file-tracing warning related to the existing filesystem-enabled store; compilation and route generation completed successfully.
+
+**Status note (2026-10-06).** The table above is the September record and was not re-run: every one of those commands needs `npm ci` (Vitest, Next, TypeScript, ESLint). On a fresh clone without dependencies, the six Part A practice checks in [05-PRACTICE](05-PRACTICE.md) were run with `node --experimental-strip-types --test` and all six passed. The 34-test count was re-derived by counting the `it`/`it.each` cases in `tests/cms-boundaries.test.ts`.

@@ -1,10 +1,12 @@
-# What This File Is For
+# `prisma/schema.prisma`
+
+## What This File Is For
 This file defines the target database schema for the CMS. It is a persistence contract, not an execution entry point.
 
-# Why This File Matters
+## Why This File Matters
 This file tells you what the system believes is important enough to store long-term. It teaches how the project thinks about identity, relations, auditability, and content lifecycle even though the current runtime uses in-memory state.
 
-# Key Exports / Main Units
+## Key Exports / Main Units
 - `generator client`
   Declares Prisma client generation.
 - `datasource db`
@@ -12,7 +14,7 @@ This file tells you what the system believes is important enough to store long-t
 - Models such as `User`, `Role`, `Permission`, `ContentType`, `Entry`, `EntryRevision`, `MediaAsset`, `ApiToken`, `Webhook`, `AuditLog`
   These are the important persistence units the rest of the app is organized around.
 
-# How It Works
+## How It Works
 The schema separates system metadata from content payload:
 - Users, roles, permissions, sessions, and API tokens model identity and access.
 - Content types and content-type fields model the schema-builder part of the product.
@@ -26,7 +28,7 @@ One important pattern is that the schema stores both:
 
 That is a clue that the product cares about workflow and traceability, not just storage.
 
-# How It Connects To Other Files
+## How It Connects To Other Files
 - `src/lib/cms/contracts.ts`
   Defines the TypeScript-side equivalents of many of these concepts.
 - `src/lib/cms/store.ts`
@@ -34,7 +36,7 @@ That is a clue that the product cares about workflow and traceability, not just 
 - `src/app/api/...`
   Route handlers are already shaped as though these models exist behind the service layer.
 
-# Important Design Choices
+## Important Design Choices
 - JSON-backed `Entry.values`
   This favors dynamic schema flexibility over strict relational modeling for entry fields.
 - Separate `ContentType` and `ContentTypeField`
@@ -47,13 +49,13 @@ That is a clue that the product cares about workflow and traceability, not just 
 Tradeoff:
 - Flexible JSON storage is easier for dynamic content models, but it moves more validation and query discipline into application code.
 
-# Things A Junior Dev Should Notice
-- The schema is broader than the currently wired runtime. That is intentional.
+## Things A Junior Dev Should Notice
+- The schema (21 models) is not used at runtime. No file in `src` imports a Prisma client, and `package.json` has no Prisma dependency. Treat it as a design document.
 - `Entry` includes lifecycle metadata like `publishedAt`, `archivedAt`, and `deletedAt`; those fields are not optional product details.
 - `Session` stores `hashedToken`, which implies plaintext session tokens should not be stored long-term.
 - `Plugin` and `PluginSetting` exist even though the plugin system is still mostly scaffolding.
 
-# Code Review Lens
+## Code Review Lens
 Focus on:
 - whether new fields preserve invariants or just add storage
 - whether relations match actual read/write patterns
@@ -64,27 +66,3 @@ Watch for:
 - adding nullable fields that blur important state distinctions
 - changing model names or keys without checking route/service assumptions
 - database design that makes permission or content queries much harder later
-
-# Common Change Scenarios
-- Add a new content lifecycle state
-  Inspect `src/lib/cms/contracts.ts`, `src/lib/cms/store.ts`, and API routes that switch on action names.
-- Persist more media metadata
-  Inspect `MediaAsset` here, `createMediaAsset` in `store.ts`, and the media route handler.
-- Move from seeded auth to persistent auth
-  Inspect `User`, `Session`, `ApiToken`, `security.ts`, and `cms-api.ts`.
-- Normalize entry values further
-  Inspect `contracts.ts`, `query.ts`, and every route that returns entry data.
-
-# Suggested Exercises
-- Compare `Entry` in this schema to `EntryRecord` in `contracts.ts` and list the important differences.
-- Identify which models exist mainly for workflow rather than basic CRUD storage.
-- Propose one migration needed if the app starts storing component instances instead of just component definitions.
-- Write down which models you would want inside one transaction when publishing content.
-
-# Observed Facts vs Inference
-Observed facts:
-- The schema models users, RBAC, content types, entries, revisions, media, locales, tokens, webhooks, audit logs, settings, plugins, sessions, and migrations.
-- Entry content is stored in `Json`.
-
-Inference / likely intent:
-- The app is being designed for a future Prisma-backed implementation without needing to redesign the surrounding architecture.

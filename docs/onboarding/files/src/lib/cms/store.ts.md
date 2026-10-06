@@ -1,134 +1,62 @@
-# What This File Is For
-This file is the main domain service layer and temporary persistence layer. It is both a service module and an in-memory repository.
+# `src/lib/cms/store.ts`
 
-# Why This File Matters
-This is the most important file in the repo. It teaches almost every major concept:
-- how state is stored
-- how writes are validated
-- how permissions connect to domain behavior
-- how side effects are attached to business actions
-- where the future persistence abstraction likely belongs
+## What This File Is For
+This file is the domain service layer and the only persistence layer the running app has: an in-memory object on `globalThis` (`store.ts:67-84`). Every API route and every admin page reads or mutates this object. `prisma/schema.prisma` is not used at runtime.
 
-# Key Exports / Main Units
-- Read helpers: `getContentType`, `getEntry`, `listEntries`, `listContentTypes`, `listAuditLogs`, `listApiTokens`, `listWebhooks`, `listWebhookDeliveries`, `listRevisions`
-  Read-only accessors over store state.
-- Auth helpers: `authenticateLocalUser`, `registerInvitedUser`, `requestPasswordReset`, `resetPassword`, `resolveApiToken`, `resolveSession`
-  Auth and identity lifecycle helpers.
-- Content model helpers: `createContentType`, `updateContentType`, `deleteContentType`
-  Schema-management operations.
-- Entry lifecycle helpers: `createEntry`, `updateEntry`, `publishEntry`, `unpublishEntry`, `archiveEntry`, `deleteEntry`, `restoreRevision`
-  Core content workflow operations.
-- Platform helpers: `issueApiToken`, `revokeApiToken`, `createWebhook`, `testWebhook`, `createMediaAsset`, `recordAudit`
-  Supporting system operations and side effects.
-- `canPerform`
-  Bridge from user identity to RBAC.
+## Why This File Matters
+Almost every behavior a user can observe passes through here: entry lifecycle, revisions, audit records, webhook deliveries, login sessions, password resets, API tokens and media writes. If you understand this file and `src/lib/server/cms-api.ts`, you understand the request path.
 
-# How It Works
-The file starts by cloning seeded data into a singleton process-local store on `globalThis`. That preserves state across module reloads in development.
+## Key Exports / Main Units
+- Accessors: `getStoreSnapshot`, `getContentType`, `getEntry`, `listEntries`, `listContentTypes`, `listAuditLogs`, `listApiTokens`, `listWebhooks`, `listWebhookDeliveries`, `listRevisions` (`store.ts:88-118`, `260-267`). Despite the names, these return **live references** into the store, not copies. Only `listEntries` returns detached data, because `query.ts:142` clones each projection.
+- Auth: `authenticateLocalUser`, `registerInvitedUser`, `requestPasswordReset`, `resetPassword` (`store.ts:443-509`), `resolveApiToken` (`548-560`), `resolveSession` (`651-662`).
+- Content model: `createContentType`, `updateContentType`, `deleteContentType` (`148-190`).
+- Entry lifecycle: `createEntry`, `updateEntry`, `publishEntry`, `unpublishEntry`, `deleteEntry`, `archiveEntry` (`269-422`). `restoreRevision` (`424-441`) is exported but no route or page calls it.
+- Platform: `issueApiToken`, `revokeApiToken`, `createWebhook`, `testWebhook`, `createMediaAsset`, `recordAudit`.
+- `canPerform` (`664-671`): user id to `can(role, permission)` from `rbac.ts`.
 
-From there, the file mixes four kinds of work:
-- state access
-- validation/coercion
-- mutation logic
-- side effects
+## How It Works
+Value validation no longer lives here. `createEntry`, `updateEntry` and `publishEntry` call `validateEntryValues` from `src/lib/cms/entry-validation.ts` (imported at `store.ts:48`) and return `{ error }` *before* touching the store.
 
-Important control-flow patterns:
-- Entry writes call `validateEntryValues` first.
-- Successful writes usually update timestamps, version, and actor metadata.
-- Revisions are recorded through `pushRevision`.
-- Audit records are written through `recordAudit`.
-- Webhook delivery attempts are triggered asynchronously but inline with the mutation path.
+`createEntry` (`269-314`):
+1. Resolve the content type by `uid` or `apiId` (`getContentType`, `104-107`).
+2. Reject unknown locales, and non-default locales on non-localized types (`280-283`).
+3. Validate the values into a fresh candidate map (`284-287`).
+4. Insert a draft with `version: 1` (`289-306`), then `pushRevision` (`307`), `recordAudit` (`308`), and `await triggerWebhook("entry.created")` (`312`).
 
-Example: `createEntry`
-- resolve content type
-- validate/coerce input values
-- create a draft entry
-- add revision snapshot
-- write audit event
-- trigger `entry.created` webhooks
+`updateEntry` (`316-346`) merges `{ ...entry.values, ...rawValues }` before validating (`330`), so omitted fields keep their old values. It refuses archived or deleted entries (`329`).
 
-Example: `publishEntry`
-- find the entry
-- change `status` and `publishedAt`
-- increment version
-- write revision
-- write audit
-- trigger `entry.published` webhooks
+`publishEntry` (`348-373`) refuses archived and deleted entries (`355`) and re-validates the current values against the **current** content type (`356-357`). That means a field made required after the draft was written blocks publication. Publishing an already-published entry returns it unchanged (`358`).
 
-# How It Connects To Other Files
-- `demo-data.ts`
-  Seeds the initial store contents.
-- `query.ts`
-  Handles list-query transformation for `listEntries`.
-- `security.ts`
-  Supplies password and token helpers.
-- `rbac.ts`
-  Supplies role-permission checks through `can`.
-- `cms-api.ts`
-  Depends on `resolveApiToken`, `resolveSession`, and `canPerform`.
-- Route handlers under `src/app/api`
-  Delegate almost all meaningful work here.
-- Admin pages
-  Read the current in-memory state from here.
+`unpublishEntry` returns `null` (the route turns that into 404) for archived or deleted entries (`381`). `deleteEntry` (`393-406`) has **no** state guard: it soft-deletes from any status, including an already-deleted entry.
 
-# Important Design Choices
-- One central service file
-  This favors readability for a small learning codebase, but it concentrates complexity.
-- Global in-memory singleton
-  This keeps setup easy, but it is not production-safe.
-- Side effects inside the same module as domain mutation
-  This keeps flows easy to trace, but it couples business logic to operational concerns.
-- Metadata-driven validation
-  The same entry validation logic can support many content types.
+Webhooks: `triggerWebhook` (`239-258`) loops over matching active webhooks and **awaits each HTTP delivery in sequence inside the request**. `attemptWebhookDelivery` (`204-237`) sends the raw `webhook.secret` as the `x-northstar-signature` header (`217`) instead of an HMAC. On failure it computes `nextAttemptAt` (`235`). Nothing ever reads that field to retry. The admin dashboard only displays it (`src/app/admin/page.tsx:54`).
 
-Tradeoffs:
-- Simplicity now versus modularity later
-- Inline side effects versus explicit event queues
-- Flexible dynamic entries versus stronger static typing
+## How It Connects To Other Files
+- `demo-data.ts`: `seedStore` deep-clones every seed collection (`69-81`).
+- `entry-validation.ts`: candidate validation for entry writes.
+- `query.ts`: `applyEntryQuery` for `listEntries`; `listResult` for `listMedia`.
+- `security.ts`: password hashing and opaque-token hashing.
+- `rbac.ts`: `can`, via `canPerform`.
+- `src/lib/server/cms-api.ts`: calls `resolveApiToken`, `resolveSession`, `canPerform`.
+- Admin pages under `src/app/admin`: call accessors directly, with no session check (see Code Review Lens).
 
-# Things A Junior Dev Should Notice
-- This file is doing the work of multiple future modules: repositories, services, policies, and side-effect adapters.
-- A "successful" write is usually more than a single state change.
-- The file uses optimistic in-memory updates; there is no transaction rollback if a later step fails.
-- The webhook retry strategy stores failure metadata, but retries are not running in a true background worker.
-- `createMediaAsset` writes to disk, which makes this file both business logic and infrastructure code.
+## Important Design Choices
+- **One module, many roles.** Repository, service, policy and side-effect adapter all live here. That makes the module easy to trace but makes it the main refactor hotspot.
+- **Validate before mutate.** All three entry writes build a candidate first, so a rejected write leaves entries, revisions and audits untouched. `tests/cms-boundaries.test.ts:76-129` checks this with whole-store snapshots.
+- **Process-local singleton.** A restart loses all writes. Two server processes would each have their own store.
 
-# Code Review Lens
+## Things A Junior Dev Should Notice
+- No mutation is atomic with its side effects. In `createEntry`, the entry, revision and audit are committed before the webhook `await`. A slow webhook delays the HTTP response but cannot roll the write back.
+- `createMediaAsset` (`606-649`) writes `path.join(process.cwd(), env.uploadDir, input.fileName)` (`616-619`), where `fileName` is the client-supplied multipart file name (`src/app/api/admin/media/route.ts:32`). Nothing rejects `../` segments, and no size or MIME limit exists.
+- `resetPassword` (`498-509`) finds the user by token but never compares `resetExpiresAt` with the clock. `requestPasswordReset` (`486-496`) stores the reset token in plaintext on the user record and returns it as `previewToken`.
+- `registerInvitedUser` (`461-484`) accepts whatever `role` the caller sends.
+- `updateContentType` (`171-181`) uses `Object.assign(contentType, patch)`, where `patch` is the raw PATCH body. Its TypeScript type omits `uid`, but nothing enforces that at runtime, so a request can rename `uid` and orphan that type's entries.
+- `deleteContentType` (`183-190`) leaves that type's entries in `store.entries`.
+- `authenticateLocalUser` (`443-459`) and `resolveSession` (`651-662`) ignore `user.status`.
+
+## Code Review Lens
 Focus on:
-- whether mutations preserve all required side effects
-- whether validation is complete for the field types being changed
-- whether any new logic should be extracted instead of making this file harder to reason about
-- whether write ordering could leave partially updated state
-
-Watch for:
-- adding a new write path that forgets revisions or audit logs
-- making auth or permission decisions here that should live at the boundary
-- silent divergence between content-type definitions and entry behavior
-- hidden concurrency assumptions around `version` and lifecycle transitions
-
-# Common Change Scenarios
-- Add a new entry lifecycle action
-  Inspect API routes, status rendering, audit logging, revision logic, and query filtering.
-- Add a new field constraint
-  Inspect `validateEntryValues`, `contracts.ts`, and any UI that should surface validation meaningfully.
-- Replace in-memory state with Prisma
-  Inspect almost every export in this file and decide which belong in repositories, services, and side-effect modules.
-- Add stronger webhook semantics
-  Inspect `attemptWebhookDelivery`, `triggerWebhook`, and how failures are surfaced to operators.
-- Add media metadata extraction
-  Inspect `createMediaAsset`, the media route, and the persistence model.
-
-# Suggested Exercises
-- Trace the full write path for publishing an entry and list every mutated collection.
-- Identify one operation that should become transactional in a production version.
-- Find one place where this file mixes domain logic and infrastructure logic.
-- Propose a safe first refactor that makes the file easier to maintain without changing behavior.
-
-# Observed Facts vs Inference
-Observed facts:
-- This file owns the current in-memory store and nearly all domain operations.
-- It records revisions, audit logs, and webhook deliveries as part of mutation flows.
-- It also handles auth-related state and media file writes.
-
-Inference / likely intent:
-- This file is intentionally acting as a "teaching monolith" that can later be decomposed into more production-like modules.
+- validate-then-mutate ordering in every new write path
+- whether a new write path also creates its revision and audit records (`archiveEntry` and `deleteEntry` create no revision)
+- whether a new accessor hands live store objects to a caller that could mutate them
+- any field taken from a request body that reaches `Object.assign`, a file path, or a role
